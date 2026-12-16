@@ -35,7 +35,7 @@
   .note { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; color:var(--muted); font-size:14px; }
   .guide { margin-top:16px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 18px; }
   .guide summary { font-weight:600; color:var(--ink); font-size:15px; }
-  .guide h3 { font-size:15px; margin:18px 0 6px; }
+  .guide h2 { font-size:15px; margin:18px 0 6px; }
   .guide ol { margin:0; padding-left:20px; } .guide li { margin:3px 0; }
   .guide .tip { color:var(--muted); font-size:13px; margin-top:14px; }
   kbd { font:12px ui-monospace, Menlo, monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 5px; background:var(--bg); }
@@ -59,16 +59,16 @@
   <details class="guide">
     <summary>How do I get this file? (no tech skills needed)</summary>
     <p class="sub" style="margin:10px 0 0">The model learns from your <b>past</b>, so it needs the last <b>1–2 years</b> of invoices, paid and unpaid, with the <b>date each one was paid</b>. A small business usually has a few hundred rows a year, which is plenty. It needs at least 40 paid invoices.</p>
-    <h3>Zoho Books or QuickBooks</h3>
+    <h2>Zoho Books or QuickBooks</h2>
     <ol><li>Zoho: <b>Sales → Invoices → All</b>, then <b>⋯ → Export Invoices</b> (CSV or XLSX). QuickBooks: <b>Reports → Invoice List</b>, then <b>Export to Excel</b>.</li>
       <li>Pick a date range covering the last 1–2 years.</li>
       <li>Check the file has a payment date column (it may be called <i>Last Payment Date</i> or <i>Paid Date</i>). If not, add one in Excel.</li>
       <li>Upload the file here.</li></ol>
-    <h3>Tally Prime</h3>
+    <h2>Tally Prime</h2>
     <ol><li>Tally keeps payments (receipts) separate from invoices, so there's no single one-click report for this yet.</li>
       <li>Ask your accountant or CA for an Excel list of the last 1–2 years of invoices with the date each was paid, in the layout of the <a href="sample-history.csv" download="overdue-predict-template.csv">template</a>.</li>
       <li>Upload that file here. Direct Tally support is coming.</li></ol>
-    <h3>Excel sheet</h3>
+    <h2>Excel sheet</h2>
     <ol><li>Download the <a href="sample-history.csv" download="overdue-predict-template.csv">template</a> (it's filled with example data; replace it with yours).</li>
       <li>One row per invoice: customer, invoice number, amount, invoice date, due date, paid date. Leave <b>paid date</b> empty if it's still unpaid.</li>
       <li>Dates like <b>05/12/2026</b> are read the Indian way (5 December).</li></ol>
