@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overdue — get paid without the awkward calls</title>
+<style>
+  :root { --ink:#1c1b19; --muted:#6b6760; --line:#e4e0d8; --bg:#faf8f4; --card:#fff; --red:#b3261e; --amber:#a66a00; --green:#2e6b3a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:1040px; margin:0 auto; padding:40px 20px 80px; }
+  h1 { font-size:32px; margin:0 0 4px; letter-spacing:-.02em; }
+  .sub { color:var(--muted); margin:0 0 28px; }
+  .drop { border:2px dashed var(--line); border-radius:12px; padding:28px; text-align:center; background:var(--card); }
+  .drop.over { border-color:var(--ink); }
+  button, .btn { font:inherit; border:1px solid var(--ink); background:var(--ink); color:#fff; border-radius:8px; padding:8px 14px; cursor:pointer; text-decoration:none; display:inline-block; }
+  button.ghost, .btn.ghost { background:transparent; color:var(--ink); }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:center; margin-top:12px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin:28px 0; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .stat b { display:block; font-size:26px; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid currentColor; white-space:nowrap; }
+  .t0 { color:var(--green); } .t1 { color:var(--amber); } .t2 { color:var(--red); } .t3 { color:var(--red); font-weight:600; }
+  details { margin-top:6px; } summary { cursor:pointer; color:var(--muted); font-size:13px; }
+  pre { white-space:pre-wrap; font:13px/1.5 ui-monospace, Menlo, monospace; background:var(--bg); padding:10px; border-radius:8px; }
+  .settings { display:flex; gap:12px; flex-wrap:wrap; margin:0 0 16px; }
+  .settings label { font-size:13px; color:var(--muted); }
+  .settings input { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; margin-left:4px; }
+  .hidden { display:none; }
+  footer { color:var(--muted); font-size:13px; margin-top:32px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Overdue</h1>
+  <p class="sub">Drop in your unpaid invoices. Get a ranked list of who to chase today, and a ready-to-send email for each one. Your data never leaves this page.</p>
+
+  <div class="drop" id="drop">
+    <div>Drop a CSV export from QuickBooks, Xero, or Excel here</div>
+    <div class="row">
+      <label class="btn">Choose CSV<input type="file" id="file" accept=".csv,text/csv" class="hidden"></label>
+      <button class="ghost" id="demo">Try sample data</button>
+    </div>
+    <p class="sub" style="margin:12px 0 0;font-size:13px">Needs columns like: customer, email, invoice, amount, due date. Names are matched loosely.</p>
+  </div>
+
+  <section id="out" class="hidden">
+    <div class="stats" id="stats"></div>
+    <div class="settings">
+      <label>Your business <input id="biz" value="Your Company"></label>
+      <label>Your name <input id="me" value="Alex"></label>
+      <label>Late fee % / month <input id="fee" type="number" value="1.5" step="0.5" style="width:70px"></label>
+    </div>
+    <table>
+      <thead><tr><th>Priority</th><th>Customer</th><th>Invoices</th><th class="num">Owed</th><th>Oldest</th><th>Next step</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+  <footer>Runs entirely in your browser. No sign-up, no server, no tracking.</footer>
+</main>
+
+<script>
+const SAMPLE = `customer,email,invoice,amount,due_date
+Rivera Plumbing Supply,ap@riveraplumbing.example,INV-1042,4820.00,2026-10-02
+Oakline Property Mgmt,billing@oakline.example,INV-1051,1250.00,2026-11-20
+Greenway Landscaping,office@greenway.example,INV-1060,640.00,2026-12-10
+Harbor HVAC,accounts@harborhvac.example,INV-1033,9100.00,2026-09-15
+Oakline Property Mgmt,billing@oakline.example,INV-1066,780.00,2026-12-01
+Summit Dental Group,finance@summitdental.example,INV-1070,2300.00,2027-01-05`;
+
+// CSV parser that handles quoted fields with commas and escaped quotes.
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i+1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i+1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+
+const FIELDS = {
+  customer: /customer|client|name|company|bill.?to/i,
+  email: /e-?mail/i,
+  invoice: /invoice|inv|num|ref|doc/i,
+  amount: /balance|amount|open|due.?amt|total|owed/i,
+  due: /due/i,
+};
+function mapHeaders(h) {
+  const m = {}, used = new Set();
+  // match "due" date first so "amount due" doesn't steal it, then the rest
+  for (const k of ["email", "due", "amount", "invoice", "customer"]) {
+    const i = h.findIndex((x, j) => !used.has(j) && FIELDS[k].test(x) && !(k === "due" && /amt|amount|balance/i.test(x)));
+    if (i >= 0) { m[k] = i; used.add(i); }
+  }
+  return m;
+}
+const money = n => n.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+
+// Tone escalates with age. Thresholds follow common AR practice.
+const STAGES = [
+  { max: 0,   label: "Not due yet",  cls: "t0", step: "Friendly heads-up" },
+  { max: 14,  label: "1–14 days",    cls: "t1", step: "Polite reminder" },
+  { max: 45,  label: "15–45 days",   cls: "t2", step: "Firm follow-up + call" },
+  { max: 1e9, label: "45+ days",     cls: "t3", step: "Final notice" },
+];
+const stageFor = d => STAGES.find(s => d <= s.max);
+
+function draft(c, s, cfg) {
+  const list = c.items.map(i => `  • ${i.invoice} — ${money(i.amount)} (due ${i.due.toDateString().slice(4)})`).join("\n");
+  const total = money(c.total);
+  const fee = money(c.total * cfg.fee / 100);
+  const bodies = {
+    "Friendly heads-up": `Hi ${c.name} team,\n\nJust a quick heads-up that the following is coming due soon:\n${list}\n\nTotal: ${total}. Let me know if you need anything from us to process it.\n\nThanks,\n${cfg.me}\n${cfg.biz}`,
+    "Polite reminder": `Hi ${c.name} team,\n\nHope all is well. Our records show the following is now past due:\n${list}\n\nTotal: ${total}. If it's already on its way, please ignore this. Otherwise, could you let me know when we can expect payment?\n\nThanks,\n${cfg.me}\n${cfg.biz}`,
+    "Firm follow-up + call": `Hi ${c.name} team,\n\nI'm following up again on these overdue invoices:\n${list}\n\nTotal outstanding: ${total}. Please send payment or a payment date by end of this week. I'll give you a call in the next couple of days to sort it out.\n\nRegards,\n${cfg.me}\n${cfg.biz}`,
+    "Final notice": `Hi ${c.name} team,\n\nThis is a final notice for the following invoices, now ${c.oldest} days past due:\n${list}\n\nTotal outstanding: ${total}. Under our terms, a late fee of ${cfg.fee}% per month (${fee}) may apply. Please arrange payment within 7 days, or reply so we can agree on a plan, before we pause further work.\n\nRegards,\n${cfg.me}\n${cfg.biz}`,
+  };
+  const subject = { "Friendly heads-up": "Upcoming invoice", "Polite reminder": "Friendly reminder: invoice past due", "Firm follow-up + call": "Second notice: overdue invoices", "Final notice": "Final notice: overdue balance" }[s.step];
+  return { subject: `${subject} — ${total}`, body: bodies[s.step] };
+}
+
+let DATA = null;
+function load(text) {
+  const rows = parseCSV(text);
+  if (rows.length < 2) return alert("That file looks empty.");
+  const m = mapHeaders(rows[0]);
+  if (m.amount == null || m.due == null || m.customer == null) return alert("Couldn't find customer, amount, and due date columns. Check the header row.");
+  const today = new Date(); today.setHours(0,0,0,0);
+  const by = new Map();
+  for (const r of rows.slice(1)) {
+    const amount = parseFloat(String(r[m.amount]).replace(/[^0-9.\-]/g, ""));
+    const due = new Date(r[m.due]);
+    if (!amount || amount <= 0 || isNaN(due)) continue;
+    const name = (r[m.customer] || "Unknown").trim();
+    const days = Math.floor((today - due) / 864e5);
+    const c = by.get(name) || { name, email: m.email != null ? (r[m.email] || "").trim() : "", items: [], total: 0, oldest: -1e9 };
+    c.items.push({ invoice: m.invoice != null ? r[m.invoice] : "—", amount, due, days });
+    c.total += amount; c.oldest = Math.max(c.oldest, days);
+    by.set(name, c);
+  }
+  // Priority = money weighted by how late it is. Older debts get harder to collect.
+  DATA = [...by.values()].map(c => ({ ...c, score: c.total * (1 + Math.max(0, c.oldest) / 30) })).sort((a, b) => b.score - a.score);
+  render();
+}
+
+function render() {
+  if (!DATA) return;
+  const cfg = { biz: biz.value, me: me.value, fee: parseFloat(fee.value) || 0 };
+  const owed = DATA.reduce((a, c) => a + c.total, 0);
+  const late = DATA.flatMap(c => c.items).filter(i => i.days > 0);
+  const lateAmt = late.reduce((a, i) => a + i.amount, 0);
+  const risk = DATA.flatMap(c => c.items).filter(i => i.days > 45).reduce((a, i) => a + i.amount, 0);
+  const dso = owed ? Math.round(late.reduce((a, i) => a + i.amount * i.days, 0) / (lateAmt || 1)) : 0;
+  stats.innerHTML = [
+    [money(owed), "Total owed to you"], [money(lateAmt), "Past due"],
+    [money(risk), "At risk (45+ days late)"], [dso + " days", "Average lateness"],
+  ].map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join("");
+  rows.innerHTML = DATA.map((c, i) => {
+    const s = stageFor(c.oldest), d = draft(c, s, cfg);
+    const mail = `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.body)}`;
+    return `<tr><td>#${i + 1}</td><td><b>${esc(c.name)}</b><br><span class="sub" style="font-size:13px">${esc(c.email)}</span></td>
+      <td>${c.items.length}</td><td class="num">${money(c.total)}</td>
+      <td><span class="tag ${s.cls}">${c.oldest > 0 ? c.oldest + "d late" : "due in " + -c.oldest + "d"}</span></td>
+      <td><b>${s.step}</b>
+        <div class="row" style="justify-content:flex-start;margin-top:6px">
+          <a class="btn" href="${mail}">Open email</a>
+          <button class="ghost" data-copy="${i}">Copy</button>
+        </div>
+        <details><summary>Preview</summary><pre>${esc("Subject: " + d.subject + "\n\n" + d.body)}</pre></details></td></tr>`;
+  }).join("");
+  rows.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => {
+    const c = DATA[b.dataset.copy], d = draft(c, stageFor(c.oldest), cfg);
+    navigator.clipboard.writeText("Subject: " + d.subject + "\n\n" + d.body);
+    b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200);
+  });
+  out.classList.remove("hidden");
+  try { localStorage.setItem("overdue.cfg", JSON.stringify(cfg)); } catch {}
+}
+
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem("overdue.cfg") || "null"); } catch {}
+if (saved) { biz.value = saved.biz; me.value = saved.me; fee.value = saved.fee; }
+[biz, me, fee].forEach(el => el.oninput = render);
+demo.onclick = () => load(SAMPLE);
+file.onchange = e => e.target.files[0]?.text().then(load);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0]?.text().then(load); };
+</script>
+</body>
+</html>

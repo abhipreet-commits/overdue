@@ -1,0 +1,7 @@
+customer,email,invoice,amount,due_date
+Rivera Plumbing Supply,ap@riveraplumbing.example,INV-1042,4820.00,2026-10-02
+Oakline Property Mgmt,billing@oakline.example,INV-1051,1250.00,2026-11-20
+Greenway Landscaping,office@greenway.example,INV-1060,640.00,2026-12-10
+Harbor HVAC,accounts@harborhvac.example,INV-1033,9100.00,2026-09-15
+Oakline Property Mgmt,billing@oakline.example,INV-1066,780.00,2026-12-01
+Summit Dental Group,finance@summitdental.example,INV-1070,2300.00,2027-01-05
