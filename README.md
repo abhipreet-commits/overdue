@@ -15,8 +15,10 @@ It also shows the numbers that matter: total owed, past due, cash at risk (45+ d
 ## Why it's built this way
 
 - **No sign-up, no server.** Everything runs in the browser. Customer and invoice data never leaves the page, which matters to owners who won't hand their books to a random SaaS.
-- **One file.** `index.html` is the whole app. Open it, or host it anywhere for free (GitHub Pages works).
-- **Works with messy exports.** Column names are matched loosely (`Customer`, `Bill To`, `Open Balance`, `Due Date`, ...), and quoted CSV fields are handled.
+- **Tiny.** `index.html` (plus the shared `reader.js`) is the whole app. Open it, or host it anywhere for free (GitHub Pages works).
+- **Works with messy exports, CSV or Excel (.xlsx).** Column names are matched loosely (`Customer`, `Party's Name`, `Pending Amount`, `Due on`, ...), title rows above the header are skipped (as in Tally exports), and quoted CSV fields are handled. Excel files are unzipped and read in the browser with no libraries (`reader.js`).
+- **Indian dates.** `05/12/2026` is read as 5 December, as Tally and Indian Excel write it. `5-Dec-2026`, ISO dates and Excel date numbers work too.
+- **Built-in how-to.** Each page has step-by-step export instructions for Tally Prime, Zoho Books, QuickBooks and plain Excel, plus a template.
 
 ## Try it
 

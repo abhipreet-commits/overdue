@@ -33,6 +33,12 @@
   .w .track { height:10px; position:relative; background:var(--card); border:1px solid var(--line); border-radius:5px; }
   .w .track i { position:absolute; top:0; bottom:0; }
   .note { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; color:var(--muted); font-size:14px; }
+  .guide { margin-top:16px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 18px; }
+  .guide summary { font-weight:600; color:var(--ink); font-size:15px; }
+  .guide h3 { font-size:15px; margin:18px 0 6px; }
+  .guide ol { margin:0; padding-left:20px; } .guide li { margin:3px 0; }
+  .guide .tip { color:var(--muted); font-size:13px; margin-top:14px; }
+  kbd { font:12px ui-monospace, Menlo, monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 5px; background:var(--bg); }
   .hidden { display:none; }
   code { font-size:13px; }
 </style>
@@ -43,13 +49,31 @@
   <p class="sub">Upload your invoice history. A model trains on <b>your</b> customers' past payments, right here in your browser, then tells you which open invoices will be paid late before they are. <a href="./">← Overdue</a></p>
 
   <div class="drop" id="drop">
-    <div>Drop your invoice history CSV (paid and unpaid invoices)</div>
+    <div>Drop your invoice history from Tally, Zoho, QuickBooks or Excel (paid and unpaid)</div>
     <div class="row">
-      <label class="btn">Choose CSV<input type="file" id="file" accept=".csv,text/csv" class="hidden"></label>
+      <label class="btn">Choose file<input type="file" id="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden"></label>
       <button class="ghost" id="demo">Try sample history</button>
     </div>
-    <p class="sub" style="margin:12px 0 0;font-size:13px">Columns: customer, invoice, amount, issue date, due date, paid date (blank if unpaid). Nothing is uploaded.</p>
+    <p class="sub" style="margin:12px 0 0;font-size:13px">CSV or Excel (.xlsx). Columns: customer, invoice, amount, invoice date, due date, paid date (blank if unpaid). Nothing is uploaded.</p>
   </div>
+  <details class="guide">
+    <summary>How do I get this file? (no tech skills needed)</summary>
+    <p class="sub" style="margin:10px 0 0">The model learns from your <b>past</b>, so it needs the last <b>1–2 years</b> of invoices, paid and unpaid, with the <b>date each one was paid</b>. A small business usually has a few hundred rows a year, which is plenty. It needs at least 40 paid invoices.</p>
+    <h3>Zoho Books or QuickBooks</h3>
+    <ol><li>Zoho: <b>Sales → Invoices → All</b>, then <b>⋯ → Export Invoices</b> (CSV or XLSX). QuickBooks: <b>Reports → Invoice List</b>, then <b>Export to Excel</b>.</li>
+      <li>Pick a date range covering the last 1–2 years.</li>
+      <li>Check the file has a payment date column (it may be called <i>Last Payment Date</i> or <i>Paid Date</i>). If not, add one in Excel.</li>
+      <li>Upload the file here.</li></ol>
+    <h3>Tally Prime</h3>
+    <ol><li>Tally keeps payments (receipts) separate from invoices, so there's no single one-click report for this yet.</li>
+      <li>Ask your accountant or CA for an Excel list of the last 1–2 years of invoices with the date each was paid, in the layout of the <a href="sample-history.csv" download="overdue-predict-template.csv">template</a>.</li>
+      <li>Upload that file here. Direct Tally support is coming.</li></ol>
+    <h3>Excel sheet</h3>
+    <ol><li>Download the <a href="sample-history.csv" download="overdue-predict-template.csv">template</a> (it's filled with example data; replace it with yours).</li>
+      <li>One row per invoice: customer, invoice number, amount, invoice date, due date, paid date. Leave <b>paid date</b> empty if it's still unpaid.</li>
+      <li>Dates like <b>05/12/2026</b> are read the Indian way (5 December).</li></ol>
+    <p class="tip">Menu names can differ slightly between software versions. Stuck? Ask your accountant or CA: <i>"Can you send me this list in Excel?"</i> They do this every day.</p>
+  </details>
 
   <section id="out" class="hidden">
     <h2>How good is the model? (backtest)</h2>
@@ -69,25 +93,12 @@
   </section>
 </main>
 
+<script src="reader.js"></script>
 <script>
-// ---------- CSV ----------
-function parseCSV(text) {
-  const rows = []; let row = [], cell = "", q = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) { if (c === '"' && text[i+1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
-    else if (c === '"') q = true;
-    else if (c === ",") { row.push(cell); cell = ""; }
-    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i+1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
-    else cell += c;
-  }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  return rows.filter(r => r.some(x => x.trim()));
-}
 function mapHeaders(h) {
   const find = (re, not) => h.findIndex(x => re.test(x) && !(not && not.test(x)));
   return {
-    customer: find(/customer|client|name|company|bill.?to/i),
+    customer: find(/customer|client|party|name|company|bill.?to/i),
     invoice: find(/invoice|inv|num|ref|doc/i, /date/i),
     amount: find(/amount|balance|total|value/i),
     issue: find(/issue|invoice.?date|^date|created|bill.?date/i, /due|paid/i),
@@ -177,17 +188,25 @@ function auc(scores, y) {
 
 // ---------- Pipeline ----------
 let SAMPLE = null;
-function load(text) {
-  const csv = parseCSV(text);
-  const m = mapHeaders(csv[0]);
-  for (const k of ["customer", "amount", "issue", "due", "paid"])
-    if (m[k] < 0) return alert(`Couldn't find a "${k}" column. Needed: customer, amount, issue date, due date, paid date.`);
+function load(input) {
+  const csv = typeof input === "string" ? parseCSV(input) : input;
+  const need = ["customer", "amount", "issue", "due", "paid"];
+  // Skip any title rows above the real header (common in Tally/Excel exports).
+  let h = 0;
+  for (let i = 0; i < Math.min(csv.length, 20); i++) {
+    const t = mapHeaders(csv[i].map(String));
+    if (need.every(k => t[k] >= 0)) { h = i; break; }
+  }
+  csv.splice(0, h);
+  const m = mapHeaders(csv[0].map(String));
+  for (const k of need)
+    if (m[k] < 0) return alert(`Couldn't find a "${k}" column. Needed: customer, amount, invoice date, due date, paid date.`);
   const invoices = csv.slice(1).map(r => ({
-    customer: (r[m.customer] || "").trim(),
+    customer: String(r[m.customer] || "").trim(),
     invoice: m.invoice >= 0 ? r[m.invoice] : "—",
     amount: parseFloat(String(r[m.amount]).replace(/[^0-9.\-]/g, "")),
-    issue: new Date(r[m.issue]), due: new Date(r[m.due]),
-    paid: r[m.paid] && r[m.paid].trim() ? new Date(r[m.paid]) : null,
+    issue: toDate(r[m.issue]), due: toDate(r[m.due]),
+    paid: r[m.paid] && String(r[m.paid]).trim() ? toDate(r[m.paid]) : null,
   })).filter(i => i.customer && i.amount > 0 && !isNaN(i.issue) && !isNaN(i.due));
 
   buildFeatures(invoices);
@@ -242,10 +261,11 @@ demo.onclick = async () => {
   try { load(await (await fetch("sample-history.csv")).text()); }
   catch { alert("Couldn't load the sample file. Open this page from the website, or choose sample-history.csv yourself."); }
 };
-file.onchange = e => e.target.files[0]?.text().then(load);
+const openFile = f => f && readRows(f).then(load).catch(err => alert("Couldn't read that file. " + err.message));
+file.onchange = e => openFile(e.target.files[0]);
 drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0]?.text().then(load); };
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); openFile(e.dataTransfer.files[0]); };
 </script>
 </body>
 </html>

@@ -31,6 +31,12 @@
   .settings { display:flex; gap:12px; flex-wrap:wrap; margin:0 0 16px; }
   .settings label { font-size:13px; color:var(--muted); }
   .settings input { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; margin-left:4px; }
+  .guide { margin-top:16px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 18px; }
+  .guide summary { font-weight:600; color:var(--ink); font-size:15px; }
+  .guide h3 { font-size:15px; margin:18px 0 6px; }
+  .guide ol { margin:0; padding-left:20px; } .guide li { margin:3px 0; }
+  .guide .tip { color:var(--muted); font-size:13px; margin-top:14px; }
+  kbd { font:12px ui-monospace, Menlo, monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 5px; background:var(--bg); }
   .hidden { display:none; }
   footer { color:var(--muted); font-size:13px; margin-top:32px; }
 </style>
@@ -41,13 +47,34 @@
   <p class="sub">Drop in your unpaid invoices. Get a ranked list of who to chase today, and a ready-to-send email for each one. Your data never leaves this page.</p>
 
   <div class="drop" id="drop">
-    <div>Drop a CSV export from QuickBooks, Xero, or Excel here</div>
+    <div>Drop your unpaid-invoice list from Tally, Zoho, QuickBooks or Excel here</div>
     <div class="row">
-      <label class="btn">Choose CSV<input type="file" id="file" accept=".csv,text/csv" class="hidden"></label>
+      <label class="btn">Choose file<input type="file" id="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden"></label>
       <button class="ghost" id="demo">Try sample data</button>
     </div>
-    <p class="sub" style="margin:12px 0 0;font-size:13px">Needs columns like: customer, email, invoice, amount, due date. Names are matched loosely.</p>
+    <p class="sub" style="margin:12px 0 0;font-size:13px">CSV or Excel (.xlsx). Needs columns like: customer, email, invoice, amount, due date. Names are matched loosely. Nothing is uploaded.</p>
   </div>
+  <details class="guide">
+    <summary>How do I get this file? (2 minutes, no tech skills needed)</summary>
+    <p class="sub" style="margin:10px 0 0">You need a list of invoices customers <b>haven't paid yet</b>. Your accounting software already has it. Pick the one you use:</p>
+    <h3>Tally Prime</h3>
+    <ol><li>From <b>Gateway of Tally</b>, open <b>Display More Reports → Statements of Accounts → Outstandings → Receivables</b>.</li>
+      <li>Press <kbd>Alt</kbd> + <kbd>E</kbd> (Export).</li>
+      <li>Set <b>File Format</b> to <b>Excel (Spreadsheet)</b> and press <b>Send</b>.</li>
+      <li>Upload that Excel file here. Tally's title rows at the top are fine; Overdue skips them.</li></ol>
+    <h3>Zoho Books</h3>
+    <ol><li>Go to <b>Sales → Invoices</b> and filter to <b>Unpaid</b>.</li>
+      <li>Click the <b>⋯</b> menu at the top right → <b>Export Invoices</b> → choose <b>CSV</b> or <b>XLSX</b>.</li>
+      <li>Upload the file here.</li></ol>
+    <h3>QuickBooks</h3>
+    <ol><li>Go to <b>Reports</b> and open <b>Open Invoices</b>.</li>
+      <li>Click <b>Export → Export to Excel</b>, then upload the file here.</li></ol>
+    <h3>Excel sheet or a notebook</h3>
+    <ol><li>Download the <a href="sample.csv" download="overdue-template.csv">blank template</a> and open it in Excel.</li>
+      <li>Fill in one row per unpaid invoice: customer, email, invoice number, amount, due date.</li>
+      <li>Save it (CSV or Excel is fine) and upload it here.</li></ol>
+    <p class="tip">Menu names can differ slightly between software versions. Stuck? Ask your accountant or CA: <i>"Can you send me this list in Excel?"</i> They do this every day.</p>
+  </details>
 
   <section id="out" class="hidden">
     <div class="stats" id="stats"></div>
@@ -64,6 +91,7 @@
   <footer><b><a href="predict.html" style="color:inherit">New: Overdue Predict</a></b>, which predicts who will pay late before they do. Runs entirely in your browser. No sign-up, no server, no tracking.</footer>
 </main>
 
+<script src="reader.js"></script>
 <script>
 const SAMPLE = `customer,email,invoice,amount,due_date
 Rivera Plumbing Supply,ap@riveraplumbing.example,INV-1042,4820.00,2026-10-02
@@ -73,26 +101,12 @@ Harbor HVAC,accounts@harborhvac.example,INV-1033,9100.00,2026-09-15
 Oakline Property Mgmt,billing@oakline.example,INV-1066,780.00,2026-12-01
 Summit Dental Group,finance@summitdental.example,INV-1070,2300.00,2027-01-05`;
 
-// CSV parser that handles quoted fields with commas and escaped quotes.
-function parseCSV(text) {
-  const rows = []; let row = [], cell = "", q = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) { if (c === '"' && text[i+1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
-    else if (c === '"') q = true;
-    else if (c === ",") { row.push(cell); cell = ""; }
-    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i+1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
-    else cell += c;
-  }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  return rows.filter(r => r.some(x => x.trim()));
-}
 
 const FIELDS = {
-  customer: /customer|client|name|company|bill.?to/i,
+  customer: /customer|client|party|name|company|bill.?to/i,
   email: /e-?mail/i,
   invoice: /invoice|inv|num|ref|doc/i,
-  amount: /balance|amount|open|due.?amt|total|owed/i,
+  amount: /balance|amount|pending|open|due.?amt|total|owed/i,
   due: /due/i,
 };
 function mapHeaders(h) {
@@ -104,7 +118,7 @@ function mapHeaders(h) {
   }
   return m;
 }
-const money = n => n.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const money = n => "₹" + Math.round(n).toLocaleString("en-IN");
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 
 // Tone escalates with age. Thresholds follow common AR practice.
@@ -131,20 +145,26 @@ function draft(c, s, cfg) {
 }
 
 let DATA = null;
-function load(text) {
-  const rows = parseCSV(text);
+function load(input) {
+  const rows = typeof input === "string" ? parseCSV(input) : input;
   if (rows.length < 2) return alert("That file looks empty.");
-  const m = mapHeaders(rows[0]);
-  if (m.amount == null || m.due == null || m.customer == null) return alert("Couldn't find customer, amount, and due date columns. Check the header row.");
+  // Exports from Tally etc. often have title rows above the real header: look for it.
+  let h = -1, m;
+  for (let i = 0; i < Math.min(rows.length, 20); i++) {
+    m = mapHeaders(rows[i].map(String));
+    if (m.amount != null && m.due != null && m.customer != null) { h = i; break; }
+  }
+  if (h < 0) return alert("Couldn't find customer, amount, and due date columns. Check the header row.");
+  rows.splice(0, h);
   const today = new Date(); today.setHours(0,0,0,0);
   const by = new Map();
   for (const r of rows.slice(1)) {
     const amount = parseFloat(String(r[m.amount]).replace(/[^0-9.\-]/g, ""));
-    const due = new Date(r[m.due]);
+    const due = toDate(r[m.due]);
     if (!amount || amount <= 0 || isNaN(due)) continue;
-    const name = (r[m.customer] || "Unknown").trim();
+    const name = String(r[m.customer] || "Unknown").trim();
     const days = Math.floor((today - due) / 864e5);
-    const c = by.get(name) || { name, email: m.email != null ? (r[m.email] || "").trim() : "", items: [], total: 0, oldest: -1e9 };
+    const c = by.get(name) || { name, email: m.email != null ? String(r[m.email] || "").trim() : "", items: [], total: 0, oldest: -1e9 };
     c.items.push({ invoice: m.invoice != null ? r[m.invoice] : "—", amount, due, days });
     c.total += amount; c.oldest = Math.max(c.oldest, days);
     by.set(name, c);
@@ -193,10 +213,11 @@ try { saved = JSON.parse(localStorage.getItem("overdue.cfg") || "null"); } catch
 if (saved) { biz.value = saved.biz; me.value = saved.me; fee.value = saved.fee; }
 [biz, me, fee].forEach(el => el.oninput = render);
 demo.onclick = () => load(SAMPLE);
-file.onchange = e => e.target.files[0]?.text().then(load);
+const openFile = f => f && readRows(f).then(load).catch(err => alert("Couldn't read that file. " + err.message));
+file.onchange = e => openFile(e.target.files[0]);
 drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0]?.text().then(load); };
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); openFile(e.dataTransfer.files[0]); };
 </script>
 </body>
 </html>
