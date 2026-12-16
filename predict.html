@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overdue Predict — know who will pay late before they do</title>
+<style>
+  :root { --ink:#1c1b19; --muted:#5f6670; --line:#e3e5e8; --bg:#f4f5f7; --card:#fff; --red:#b3261e; --amber:#a66a00; --green:#2e6b3a; --blue:#2f5fa7; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:1040px; margin:0 auto; padding:40px 20px 80px; }
+  h1 { font-size:32px; margin:0 0 4px; letter-spacing:-.02em; }
+  h2 { font-size:18px; margin:36px 0 10px; }
+  a { color:var(--ink); }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  .drop { border:2px dashed var(--line); border-radius:12px; padding:28px; text-align:center; background:var(--card); }
+  .drop.over { border-color:var(--ink); }
+  button, .btn { font:inherit; border:1px solid var(--ink); background:var(--ink); color:#fff; border-radius:8px; padding:8px 14px; cursor:pointer; display:inline-block; }
+  button.ghost { background:transparent; color:var(--ink); }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:center; margin-top:12px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .stat b { display:block; font-size:26px; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .bar { height:8px; border-radius:4px; background:var(--line); position:relative; min-width:90px; margin-top:6px; }
+  .bar i { position:absolute; inset:0 auto 0 0; border-radius:4px; }
+  .why { color:var(--muted); font-size:13px; }
+  .w { display:grid; grid-template-columns:220px 1fr 60px; gap:10px; align-items:center; font-size:14px; margin:6px 0; }
+  .w .track { height:10px; position:relative; background:var(--card); border:1px solid var(--line); border-radius:5px; }
+  .w .track i { position:absolute; top:0; bottom:0; }
+  .note { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; color:var(--muted); font-size:14px; }
+  .hidden { display:none; }
+  code { font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Overdue Predict</h1>
+  <p class="sub">Upload your invoice history. A model trains on <b>your</b> customers' past payments, right here in your browser, then tells you which open invoices will be paid late before they are. <a href="./">← Overdue</a></p>
+
+  <div class="drop" id="drop">
+    <div>Drop your invoice history CSV (paid and unpaid invoices)</div>
+    <div class="row">
+      <label class="btn">Choose CSV<input type="file" id="file" accept=".csv,text/csv" class="hidden"></label>
+      <button class="ghost" id="demo">Try sample history</button>
+    </div>
+    <p class="sub" style="margin:12px 0 0;font-size:13px">Columns: customer, invoice, amount, issue date, due date, paid date (blank if unpaid). Nothing is uploaded.</p>
+  </div>
+
+  <section id="out" class="hidden">
+    <h2>How good is the model? (backtest)</h2>
+    <p class="sub" style="margin-bottom:12px">Trained on your oldest 75% of paid invoices, tested on the newest 25% it never saw: the same situation as predicting the future.</p>
+    <div class="stats" id="stats"></div>
+
+    <h2>Open invoices, by risk of paying late</h2>
+    <table>
+      <thead><tr><th>Customer</th><th>Invoice</th><th class="num">Amount</th><th>Due</th><th>Late risk</th><th>Why</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+
+    <h2>What the model learned</h2>
+    <p class="sub" style="margin-bottom:12px">Weight of each signal. Right (red) pushes towards paying late, left (green) towards on time.</p>
+    <div id="weights"></div>
+    <p class="note" style="margin-top:20px">"Late" means paid more than 7 days after the due date. Every feature is computed only from what was known on the invoice's issue date, so the model can't cheat by peeking at the future.</p>
+  </section>
+</main>
+
+<script>
+// ---------- CSV ----------
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i+1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i+1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+function mapHeaders(h) {
+  const find = (re, not) => h.findIndex(x => re.test(x) && !(not && not.test(x)));
+  return {
+    customer: find(/customer|client|name|company|bill.?to/i),
+    invoice: find(/invoice|inv|num|ref|doc/i, /date/i),
+    amount: find(/amount|balance|total|value/i),
+    issue: find(/issue|invoice.?date|^date|created|bill.?date/i, /due|paid/i),
+    due: find(/due/i, /amt|amount|balance/i),
+    paid: find(/paid|payment.?date|settled|received/i),
+  };
+}
+
+const DAY = 864e5, LATE_DAYS = 7;
+const money = n => "₹" + Math.round(n).toLocaleString("en-IN");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+
+// ---------- Features ----------
+// For each invoice, look only at that customer's invoices PAID BEFORE its issue date.
+// This prevents leakage: in real life you only know the past when you send an invoice.
+const FEATURES = [
+  ["Customer's past average delay", f => f.avgDelay / 30],
+  ["Customer's past late rate", f => f.lateRate],
+  ["New / little history with customer", f => 1 / (1 + f.n)],
+  ["Bigger than their usual invoice", f => f.sizeRatio],
+  ["Long credit terms", f => f.terms / 60],
+  ["Financial year-end (Feb–Mar)", f => f.yearEnd],
+  ["Getting later recently", f => f.trend / 30],
+];
+
+function buildFeatures(invoices) {
+  const byCust = new Map();
+  for (const inv of invoices) (byCust.get(inv.customer) || byCust.set(inv.customer, []).get(inv.customer)).push(inv);
+  const globalAvgAmt = invoices.reduce((a, i) => a + i.amount, 0) / invoices.length;
+  for (const list of byCust.values()) {
+    for (const inv of list) {
+      const past = list.filter(p => p.paid && p.paid < inv.issue);
+      const delays = past.map(p => (p.paid - p.due) / DAY);
+      const n = past.length;
+      const avgDelay = n ? delays.reduce((a, b) => a + b, 0) / n : 0;
+      const recent = past.slice().sort((a, b) => b.paid - a.paid).slice(0, 3).map(p => (p.paid - p.due) / DAY);
+      const recentAvg = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : avgDelay;
+      const pastAmt = past.length ? past.reduce((a, p) => a + p.amount, 0) / past.length : globalAvgAmt;
+      inv.f = {
+        n, avgDelay,
+        lateRate: n ? delays.filter(d => d > LATE_DAYS).length / n : 0.3,
+        sizeRatio: Math.log(inv.amount / pastAmt),
+        terms: (inv.due - inv.issue) / DAY,
+        yearEnd: [1, 2].includes(inv.issue.getMonth()) ? 1 : 0,
+        trend: recentAvg - avgDelay,
+      };
+      inv.x = FEATURES.map(([, fn]) => fn(inv.f));
+    }
+  }
+}
+
+// ---------- Model: logistic regression, trained from scratch ----------
+// Standardise features, then batch gradient descent with L2 regularisation.
+function train(X, y, { epochs = 1500, lr = 0.3, l2 = 0.01 } = {}) {
+  const d = X[0].length, n = X.length;
+  const mu = Array(d).fill(0), sd = Array(d).fill(0);
+  X.forEach(r => r.forEach((v, j) => mu[j] += v / n));
+  X.forEach(r => r.forEach((v, j) => sd[j] += (v - mu[j]) ** 2 / n));
+  sd.forEach((v, j) => sd[j] = Math.sqrt(v) || 1);
+  const Z = X.map(r => r.map((v, j) => (v - mu[j]) / sd[j]));
+  let w = Array(d).fill(0), b = 0;
+  for (let e = 0; e < epochs; e++) {
+    const gw = Array(d).fill(0); let gb = 0;
+    for (let i = 0; i < n; i++) {
+      const p = sigmoid(dot(w, Z[i]) + b), err = p - y[i];
+      for (let j = 0; j < d; j++) gw[j] += err * Z[i][j];
+      gb += err;
+    }
+    for (let j = 0; j < d; j++) w[j] -= lr * (gw[j] / n + l2 * w[j]);
+    b -= lr * gb / n;
+  }
+  return { w, b, mu, sd, predict: x => sigmoid(dot(w, x.map((v, j) => (v - mu[j]) / sd[j])) + b),
+           contrib: x => x.map((v, j) => w[j] * (v - mu[j]) / sd[j]) };
+}
+const sigmoid = z => 1 / (1 + Math.exp(-z));
+const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+
+// AUC: chance a random late invoice is scored above a random on-time one (0.5 = coin flip).
+function auc(scores, y) {
+  const pos = [], neg = [];
+  scores.forEach((s, i) => (y[i] ? pos : neg).push(s));
+  if (!pos.length || !neg.length) return NaN;
+  let wins = 0;
+  for (const p of pos) for (const q of neg) wins += p > q ? 1 : p === q ? 0.5 : 0;
+  return wins / (pos.length * neg.length);
+}
+
+// ---------- Pipeline ----------
+let SAMPLE = null;
+function load(text) {
+  const csv = parseCSV(text);
+  const m = mapHeaders(csv[0]);
+  for (const k of ["customer", "amount", "issue", "due", "paid"])
+    if (m[k] < 0) return alert(`Couldn't find a "${k}" column. Needed: customer, amount, issue date, due date, paid date.`);
+  const invoices = csv.slice(1).map(r => ({
+    customer: (r[m.customer] || "").trim(),
+    invoice: m.invoice >= 0 ? r[m.invoice] : "—",
+    amount: parseFloat(String(r[m.amount]).replace(/[^0-9.\-]/g, "")),
+    issue: new Date(r[m.issue]), due: new Date(r[m.due]),
+    paid: r[m.paid] && r[m.paid].trim() ? new Date(r[m.paid]) : null,
+  })).filter(i => i.customer && i.amount > 0 && !isNaN(i.issue) && !isNaN(i.due));
+
+  buildFeatures(invoices);
+  const paid = invoices.filter(i => i.paid).sort((a, b) => a.issue - b.issue);
+  const open = invoices.filter(i => !i.paid);
+  if (paid.length < 40) return alert("Need at least 40 paid invoices to learn from.");
+  const label = i => (i.paid - i.due) / DAY > LATE_DAYS ? 1 : 0;
+
+  // Backtest: time-based split.
+  const cut = Math.floor(paid.length * 0.75);
+  const tr = paid.slice(0, cut), te = paid.slice(cut);
+  const model = train(tr.map(i => i.x), tr.map(label));
+  const yTe = te.map(label), sTe = te.map(i => model.predict(i.x));
+  const modelAuc = auc(sTe, yTe);
+  const baseAuc = auc(te.map(i => i.f.lateRate + i.f.avgDelay / 1000), yTe); // "just look at their history"
+  const top = te.map((i, k) => [sTe[k], yTe[k]]).sort((a, b) => b[0] - a[0]).slice(0, Math.max(1, Math.round(te.length * 0.2)));
+  const precTop = top.filter(t => t[1]).length / top.length;
+  const baseRate = yTe.reduce((a, b) => a + b, 0) / yTe.length;
+
+  stats.innerHTML = [
+    [modelAuc.toFixed(2), "Model AUC on unseen invoices (0.5 = coin flip, 1 = perfect)"],
+    [baseAuc.toFixed(2), "AUC of just using the customer's past late rate"],
+    [Math.round(precTop * 100) + "%", "of its top-20% riskiest calls really were late"],
+    [Math.round(baseRate * 100) + "%", `base late rate (${te.length} test invoices)`],
+  ].map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join("");
+
+  // Final model on all paid history, then score open invoices.
+  const final = train(paid.map(i => i.x), paid.map(label));
+  const scored = open.map(i => {
+    const p = final.predict(i.x), c = final.contrib(i.x);
+    const why = c.map((v, j) => [v, FEATURES[j][0]]).filter(v => v[0] > 0.15).sort((a, b) => b[0] - a[0]).slice(0, 2).map(v => v[1]);
+    return { ...i, p, why };
+  }).sort((a, b) => b.p * b.amount - a.p * a.amount);
+
+  rows.innerHTML = scored.map(i => {
+    const col = i.p > 0.6 ? "var(--red)" : i.p > 0.35 ? "var(--amber)" : "var(--green)";
+    return `<tr><td><b>${esc(i.customer)}</b></td><td>${esc(i.invoice)}</td><td class="num">${money(i.amount)}</td>
+      <td>${i.due.toDateString().slice(4)}</td>
+      <td><b style="color:${col}">${Math.round(i.p * 100)}%</b><div class="bar"><i style="width:${i.p * 100}%;background:${col}"></i></div></td>
+      <td class="why">${i.why.length ? esc(i.why.join(" · ")) : "Nothing unusual"}</td></tr>`;
+  }).join("") || `<tr><td colspan="6">No unpaid invoices in this file.</td></tr>`;
+
+  const max = Math.max(...final.w.map(Math.abs));
+  weights.innerHTML = FEATURES.map(([name], j) => {
+    const v = final.w[j], pct = Math.abs(v) / max * 50;
+    return `<div class="w"><span>${name}</span><div class="track"><i style="left:${v < 0 ? 50 - pct : 50}%;width:${pct}%;background:${v > 0 ? "var(--red)" : "var(--green)"}"></i></div><code>${v > 0 ? "+" : ""}${v.toFixed(2)}</code></div>`;
+  }).join("");
+  out.classList.remove("hidden");
+}
+
+demo.onclick = async () => {
+  try { load(await (await fetch("sample-history.csv")).text()); }
+  catch { alert("Couldn't load the sample file. Open this page from the website, or choose sample-history.csv yourself."); }
+};
+file.onchange = e => e.target.files[0]?.text().then(load);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0]?.text().then(load); };
+</script>
+</body>
+</html>
